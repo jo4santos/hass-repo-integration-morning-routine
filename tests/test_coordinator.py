@@ -494,6 +494,42 @@ class TestCompletion(CoordinatorTestCase):
         await coordinator._generate_daily_phrases()
         self.assertEqual({call[2]["agent_id"] for call in hass.services.of("conversation", "process")}, {"openai-entry"})
 
+    async def test_daily_phrase_prompt_gets_todays_calendar_activities(self):
+        hass, _, coordinator = await self.make(
+            **{const.CONF_AI_AGENT: AGENT, const.CONF_DAILY_PHRASE_PROMPT: "Frase para {child}."}
+        )
+        coordinator.data["duarte"]["activities"].append(
+            {"id": "swimming", "name": "Natação", "source": "calendar", "completed": False}
+        )
+        hass.services.handlers[("conversation", "process")] = lambda data: _answer("Olá")
+        await coordinator._generate_daily_phrases()
+        texts = [call[2]["text"] for call in hass.services.of("conversation", "process")]
+        self.assertIn("Frase para o Duarte. Atividades especiais de hoje do Duarte: Natação.", texts)
+        self.assertIn("Frase para a Leonor. Atividades especiais de hoje da Leonor: nenhuma.", texts)
+
+        # with the marker, the activities go where the prompt says
+        hass, _, coordinator = await self.make(
+            **{const.CONF_AI_AGENT: AGENT, const.CONF_DAILY_PHRASE_PROMPT: "{child} hoje tem: {activities}!"}
+        )
+        coordinator.data["leonor"]["activities"].append(
+            {"id": "music", "name": "Música", "source": "calendar", "completed": False}
+        )
+        hass.services.handlers[("conversation", "process")] = lambda data: _answer("Olá")
+        await coordinator._generate_daily_phrases()
+        texts = [call[2]["text"] for call in hass.services.of("conversation", "process")]
+        self.assertIn("a Leonor hoje tem: Música!", texts)
+        self.assertIn("o Duarte hoje tem: nenhuma!", texts)
+
+    async def test_regenerate_daily_phrase_for_one_child_keeps_the_other(self):
+        hass, _, coordinator = await self.make(**{const.CONF_AI_AGENT: AGENT})
+        coordinator.data["duarte"]["daily_phrase"] = "frase antiga do Duarte"
+        coordinator.data["leonor"]["daily_phrase"] = "frase da Leonor"
+        hass.services.handlers[("conversation", "process")] = lambda data: _answer("Frase nova")
+        await coordinator.regenerate_daily_phrases("duarte")
+        self.assertEqual(coordinator.data["duarte"]["daily_phrase"], "Frase nova")
+        self.assertEqual(coordinator.data["leonor"]["daily_phrase"], "frase da Leonor")
+        self.assertEqual(len(hass.services.of("conversation", "process")), 1)
+
     async def test_failed_phrase_generation_leaves_no_stale_phrase(self):
         hass, _, coordinator = await self.make(**{const.CONF_AI_AGENT: AGENT})
         coordinator.data["duarte"]["daily_phrase"] = "frase de ontem"

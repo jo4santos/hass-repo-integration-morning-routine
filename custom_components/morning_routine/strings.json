@@ -95,7 +95,7 @@
           "ai_timeout": "Se a IA não responder dentro deste tempo (ou der erro), é dita a frase fixa.",
           "ai_announcement_prompt": "Regras de estilo dadas à IA. Os factos de cada anúncio são acrescentados automaticamente em JSON.",
           "daily_phrase_enabled": "Gera uma frase por criança no reset diário, dita no anúncio de rotina completa. Sem frase, a rotina completa é anunciada na mesma.",
-          "daily_phrase_prompt": "O marcador child (entre chavetas) é substituído pelo nome da criança."
+          "daily_phrase_prompt": "O marcador child (entre chavetas) é substituído pelo nome da criança e o marcador activities pelas atividades de calendário dessa criança hoje (ou «nenhuma»); sem o marcador activities, as atividades são acrescentadas no fim do pedido."
         }
       },
       "rewards": {

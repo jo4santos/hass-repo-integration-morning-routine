@@ -108,6 +108,11 @@ In **Anúncios e IA**:
 
 Only routine facts are sent to the agent - never configuration or credentials.
 
+The daily phrase prompt (v2.14.0+) gets the child's calendar activities of today (for example "Natação"):
+in place of the `{activities}` marker, or, when the prompt has no such marker, as a sentence added at the end
+("Atividades especiais de hoje do Duarte: Natação." / "...: nenhuma."). `morning_routine.regenerate_daily_phrase`
+generates the phrase again on demand without resetting the routine.
+
 The completion announcement (v2.13.0+) also says how much time is left until school time:
 "Parabéns, Duarte! Completaste todas as tarefas. Ainda tens 25 minutos para brincar." with plenty of time,
 "Mesmo a tempo de sair!" in the last 3 minutes and "Está na hora de sair!" at or after school time.
@@ -319,6 +324,17 @@ OpenAI enabled.
 
 ```yaml
 service: morning_routine.regenerate_reward
+data:
+  child: duarte
+```
+
+### `morning_routine.regenerate_daily_phrase` (v2.14.0+)
+
+Generate the daily phrase again, with today's calendar activities, for one child or for all (no `child`).
+It does not reset the routine and announces nothing.
+
+```yaml
+service: morning_routine.regenerate_daily_phrase
 data:
   child: duarte
 ```

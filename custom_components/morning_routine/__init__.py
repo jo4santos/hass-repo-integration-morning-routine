@@ -97,6 +97,7 @@ from .activities import (
     match_calendar_activities,
     reconcile_activities,
     special_activity_names,
+    SOURCE_CALENDAR,
 )
 from . import reward_image as reward_img
 from . import streak as streak_logic
@@ -177,6 +178,12 @@ SERVICE_REMOVE_NFC_MAPPING_SCHEMA = vol.Schema(
 SERVICE_TEST_ANNOUNCE_COMPLETION_SCHEMA = vol.Schema(
     {
         vol.Required("child"): cv.string,
+    }
+)
+
+SERVICE_REGENERATE_DAILY_PHRASE_SCHEMA = vol.Schema(
+    {
+        vol.Optional("child"): cv.string,
     }
 )
 
@@ -297,6 +304,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         _LOGGER.info(f"Testing completion announcement for {child}")
         await coordinator._announce_completion(child, force_test=True)
 
+    async def handle_regenerate_daily_phrase(call: ServiceCall) -> None:
+        """Handle regenerate_daily_phrase service call."""
+        child = call.data.get("child")
+        if child and child not in CHILDREN:
+            raise ServiceValidationError(
+                f"Criança desconhecida: '{child}'. Valores válidos: {', '.join(CHILDREN)}"
+            )
+        _LOGGER.info(f"Regenerating daily phrase for {child or 'all children'}")
+        await coordinator.regenerate_daily_phrases(child)
+
     async def handle_get_history(call: ServiceCall) -> dict:
         """Handle get_history service call."""
         child = call.data["child"]
@@ -396,6 +413,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         "test_announce_completion",
         handle_test_announce_completion,
         schema=SERVICE_TEST_ANNOUNCE_COMPLETION_SCHEMA,
+    )
+
+    hass.services.async_register(
+        DOMAIN,
+        "regenerate_daily_phrase",
+        handle_regenerate_daily_phrase,
+        schema=SERVICE_REGENERATE_DAILY_PHRASE_SCHEMA,
     )
 
     hass.services.async_register(
@@ -2175,15 +2199,36 @@ class MorningRoutineCoordinator(DataUpdateCoordinator):
         await self._save_data()
         _LOGGER.info("✅ Daily content pre-generated successfully")
 
-    async def _generate_daily_phrases(self) -> None:
-        """Generate daily inspirational phrases for all children using AI."""
+    async def regenerate_daily_phrases(self, child: str | None = None) -> None:
+        """Generate the daily phrase again (one child or all) and publish it."""
+        await self._generate_daily_phrases([child] if child else None)
+        await self._save_data()
+        self.async_set_updated_data(copy.deepcopy(self.data))
+
+    def _daily_phrase_activities(self, child: str) -> str:
+        """Return today's calendar activities of a child as text for the phrase prompt."""
+        names = [
+            str(activity.get("name") or "").strip()
+            for activity in self.data[child].get("activities", [])
+            if activity.get("source") == SOURCE_CALENDAR
+        ]
+        names = [name for name in names if name]
+        return ", ".join(names) if names else "nenhuma"
+
+    async def _generate_daily_phrases(self, children: list[str] | None = None) -> None:
+        """Generate daily phrases (all children by default) using AI.
+
+        The prompt gets the child's calendar activities of today: in place of the
+        {activities} marker, or as an extra sentence when the prompt has no marker.
+        """
+        targets = [child for child in (children or CHILDREN) if child in CHILDREN]
         daily_phrase_enabled = self._get_config_value(CONF_DAILY_PHRASE_ENABLED, DEFAULT_DAILY_PHRASE_ENABLED)
         if not daily_phrase_enabled:
             _LOGGER.debug("Daily phrases disabled, skipping generation")
             return
 
         # Never reuse the phrase of a previous day
-        for child in CHILDREN:
+        for child in targets:
             self.data[child]["daily_phrase"] = None
 
         # Agent: the legacy OpenAI option if set, otherwise the AI agent of the announcements
@@ -2194,11 +2239,18 @@ class MorningRoutineCoordinator(DataUpdateCoordinator):
 
         prompt_template = self._get_config_value(CONF_DAILY_PHRASE_PROMPT, DEFAULT_DAILY_PHRASE_PROMPT)
 
-        for child in CHILDREN:
+        for child in targets:
             try:
                 child_config = CHILDREN_CONFIG.get(child, {})
                 child_name_with_article = f"{child_config.get('article', 'a').lower()} {child_config.get('name', child.capitalize())}"
+                activities_text = self._daily_phrase_activities(child)
                 prompt = prompt_template.replace("{child}", child_name_with_article)
+                if "{activities}" in prompt:
+                    prompt = prompt.replace("{activities}", activities_text)
+                else:
+                    prompt = (
+                        f"{prompt.rstrip()} Atividades especiais de hoje d{child_name_with_article}: {activities_text}."
+                    )
 
                 _LOGGER.info(f"Generating daily phrase for {child} with AI agent")
 
