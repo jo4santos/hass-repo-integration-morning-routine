@@ -281,6 +281,24 @@ def completion_fallback(
     return message
 
 
+def daily_phrases_sentence(phrases: list[dict[str, Any]]) -> str:
+    """Return the fixed sentence(s) with each child's daily phrase (leading space), or ''.
+
+    ``phrases`` items: {"article": "O", "name": "Duarte", "phrase": str | None}.
+    Said once a day, at the end of the 30 minute announcement (v2.15.0).
+    """
+    message = ""
+    for item in phrases:
+        phrase = str(item.get("phrase") or "").strip()
+        if not phrase:
+            continue
+        if phrase[-1] not in ".!?":
+            phrase += "."
+        who = f"{str(item.get('article', 'A')).lower()} {item.get('name')}"
+        message += f" A frase do dia para {who} é: {phrase}"
+    return message
+
+
 # ---------------------------------------------------------------------------
 # Facts and prompt for the conversation agent
 # ---------------------------------------------------------------------------

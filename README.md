@@ -113,6 +113,13 @@ in place of the `{activities}` marker, or, when the prompt has no such marker, a
 ("Atividades especiais de hoje do Duarte: Natação." / "...: nenhuma."). `morning_routine.regenerate_daily_phrase`
 generates the phrase again on demand without resetting the routine.
 
+The daily phrases are said once a day (v2.15.0+): as fixed text at the end of the 30 minute announcement
+("... A frase do dia para o Duarte é: ... A frase do dia para a Leonor é: ..."), whoever wrote the announcement
+itself. The routine-complete announcement no longer says them. The daily phrase prompt may be a Home Assistant
+template (`{{ ... }}` / `{% ... %}`), rendered before `{child}` and `{activities}` are filled in, so today's
+context (weather, a news item, the kind of phrase) lives in that prompt and not in the agent's own instructions,
+where it would leak into every announcement. A template that fails to render is used as plain text.
+
 The completion announcement (v2.13.0+) also says how much time is left until school time:
 "Parabéns, Duarte! Completaste todas as tarefas. Ainda tens 25 minutos para brincar." with plenty of time,
 "Mesmo a tempo de sair!" in the last 3 minutes and "Está na hora de sair!" at or after school time.

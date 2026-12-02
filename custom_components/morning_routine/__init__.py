@@ -116,6 +116,7 @@ from .announce import (
     build_weather_info,
     choose_message,
     completion_fallback,
+    daily_phrases_sentence,
     extract_speech,
     sanitize_answer,
     special_activities_sentence,
@@ -1038,11 +1039,16 @@ class MorningRoutineCoordinator(DataUpdateCoordinator):
         minutes: int | None = None,
         weather: dict | None = None,
         completion: dict | None = None,
+        suffix: str = "",
     ) -> None:
-        """Compose (AI or fixed text) and deliver one announcement."""
+        """Compose (AI or fixed text) and deliver one announcement.
+
+        ``suffix`` is fixed text said after the composed one, whoever wrote it.
+        """
         message = await self._compose_announcement(
             kind, fallback, minutes=minutes, weather=weather, completion=completion
         )
+        message += suffix
         if await self._deliver_announcement(message):
             _LOGGER.info(f"Announced ({kind}): {message}")
 
@@ -1058,7 +1064,30 @@ class MorningRoutineCoordinator(DataUpdateCoordinator):
         weather = await self._get_weather_info()
         fallback = f"Bom dia! Faltam 30 minutos para ir para a escola.{weather_sentence(weather)}"
 
-        await self._announce(KIND_30_MINUTES, fallback, minutes=30, weather=weather)
+        # The daily phrases are said once a day, here, after the announcement itself
+        await self._announce(
+            KIND_30_MINUTES,
+            fallback,
+            minutes=30,
+            weather=weather,
+            suffix=self._daily_phrases_suffix(),
+        )
+
+    def _daily_phrases_suffix(self) -> str:
+        """Return the children's daily phrases as fixed text ('' when disabled or none)."""
+        if not self._get_config_value(CONF_DAILY_PHRASE_ENABLED, DEFAULT_DAILY_PHRASE_ENABLED):
+            return ""
+        phrases = []
+        for child in CHILDREN:
+            grammar = self._child_grammar(child)
+            phrases.append(
+                {
+                    "article": grammar.get("article", "A"),
+                    "name": grammar.get("name", child.capitalize()),
+                    "phrase": self.data[child].get("daily_phrase"),
+                }
+            )
+        return daily_phrases_sentence(phrases)
 
     async def _announce_10_minutes(self, now: datetime, force_test: bool = False) -> None:
         """Announce 10 minutes before school."""
@@ -1087,7 +1116,11 @@ class MorningRoutineCoordinator(DataUpdateCoordinator):
         await self._announce(KIND_LEAVE_NOW, fallback, minutes=0)
 
     async def _announce_completion(self, child: str, force_test: bool = False) -> None:
-        """Announce when a child completes all activities (with the daily phrase, if any)."""
+        """Announce when a child completes all activities.
+
+        The daily phrase is no longer said here: it is said once a day, in the
+        30 minute announcement (v2.15.0).
+        """
         # Check if announcements are enabled (skip if force_test)
         if not force_test:
             announcements_enabled = self._get_config_value(CONF_ANNOUNCEMENTS_ENABLED, DEFAULT_ANNOUNCEMENTS_ENABLED)
@@ -1105,12 +1138,7 @@ class MorningRoutineCoordinator(DataUpdateCoordinator):
         if not self._can_announce():
             return
 
-        # The daily phrase is optional: without one the completion is still announced
         daily_phrase = None
-        if force_test or self._get_config_value(CONF_DAILY_PHRASE_ENABLED, DEFAULT_DAILY_PHRASE_ENABLED):
-            daily_phrase = self.data[child].get("daily_phrase")
-        if not daily_phrase:
-            _LOGGER.info(f"No daily phrase available for {child}, announcing completion without it")
 
         # Build completion message with correct gender
         child_config = self._child_grammar(child)
@@ -2215,6 +2243,24 @@ class MorningRoutineCoordinator(DataUpdateCoordinator):
         names = [name for name in names if name]
         return ", ".join(names) if names else "nenhuma"
 
+    def _render_prompt_template(self, text: str) -> str:
+        """Render a prompt written as a Home Assistant template (v2.15.0).
+
+        Lets the daily phrase prompt carry today's context (weather, a news item,
+        the kind of phrase) instead of the agent's own instructions, where it
+        would leak into every announcement. Plain text, or a template that fails,
+        is returned unchanged; {child} and {activities} are filled in afterwards.
+        """
+        if not isinstance(text, str) or ("{{" not in text and "{%" not in text):
+            return text
+        try:
+            from homeassistant.helpers.template import Template
+
+            return str(Template(text, self.hass).async_render(parse_result=False))
+        except Exception as ex:
+            _LOGGER.warning(f"Daily phrase prompt template failed ({ex}), using it as plain text")
+            return text
+
     async def _generate_daily_phrases(self, children: list[str] | None = None) -> None:
         """Generate daily phrases (all children by default) using AI.
 
@@ -2237,7 +2283,9 @@ class MorningRoutineCoordinator(DataUpdateCoordinator):
             _LOGGER.warning("No AI agent configured, cannot generate daily phrases")
             return
 
-        prompt_template = self._get_config_value(CONF_DAILY_PHRASE_PROMPT, DEFAULT_DAILY_PHRASE_PROMPT)
+        prompt_template = self._render_prompt_template(
+            self._get_config_value(CONF_DAILY_PHRASE_PROMPT, DEFAULT_DAILY_PHRASE_PROMPT)
+        )
 
         for child in targets:
             try:

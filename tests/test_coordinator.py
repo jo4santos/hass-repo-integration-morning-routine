@@ -432,18 +432,49 @@ class TestCompletion(CoordinatorTestCase):
             ],
         )
 
-    async def test_announced_with_daily_phrase(self):
-        hass, _, coordinator = await self.make()
+    async def test_daily_phrase_is_not_said_at_completion(self):
+        hass, _, coordinator = await self.make(**{const.CONF_DAILY_PHRASE_ENABLED: True})
         coordinator.data["leonor"]["daily_phrase"] = "Hoje vai correr bem!"
         await coordinator._announce_completion("leonor")
         self.assertEqual(
             self.spoken(hass),
-            [(
-                "tts",
-                "Parabéns, Leonor! Completaste todas as tarefas. Ainda tens 30 minutos para brincar."
-                " A frase do dia para a Leonor é: Hoje vai correr bem!",
-            )],
+            [("tts", "Parabéns, Leonor! Completaste todas as tarefas. Ainda tens 30 minutos para brincar.")],
         )
+
+    async def test_daily_phrases_are_said_once_in_the_30_minute_announcement(self):
+        hass, _, coordinator = await self.make(**{const.CONF_DAILY_PHRASE_ENABLED: True})
+        coordinator.data["duarte"]["daily_phrase"] = "Sabias que os polvos têm três corações"
+        coordinator.data["leonor"]["daily_phrase"] = "Hoje vai correr bem!"
+        now = datetime(2026, 11, 13, 8, 20)
+        await coordinator._announce_30_minutes(now)
+        await coordinator._announce_10_minutes(now)
+        await coordinator._announce_school_time(now)
+        self.assertEqual(
+            [message for _, message in self.spoken(hass)],
+            [
+                "Bom dia! Faltam 30 minutos para ir para a escola."
+                " A frase do dia para o Duarte é: Sabias que os polvos têm três corações."
+                " A frase do dia para a Leonor é: Hoje vai correr bem!",
+                "Faltam 10 minutos para ir para a escola. Vamos terminando de nos preparar!",
+                "Está na hora de ir para a escola! Vamos lá!",
+            ],
+        )
+
+    async def test_daily_phrases_disabled_or_missing_add_nothing(self):
+        hass, _, coordinator = await self.make(**{const.CONF_DAILY_PHRASE_ENABLED: False})
+        coordinator.data["leonor"]["daily_phrase"] = "Hoje vai correr bem!"
+        await coordinator._announce_30_minutes(datetime(2026, 11, 13, 8, 20))
+        hass2, _, coordinator2 = await self.make(**{const.CONF_DAILY_PHRASE_ENABLED: True})
+        await coordinator2._announce_30_minutes(datetime(2026, 11, 13, 8, 20))
+        expected = [("tts", "Bom dia! Faltam 30 minutos para ir para a escola.")]
+        self.assertEqual(self.spoken(hass), expected)
+        self.assertEqual(self.spoken(hass2), expected)
+
+    async def test_prompt_template_plain_text_and_failure_are_left_unchanged(self):
+        _, _, coordinator = await self.make()
+        self.assertEqual(coordinator._render_prompt_template("Frase para {child}."), "Frase para {child}.")
+        broken = "Frase para {child} {{ isto nao fecha"
+        self.assertEqual(coordinator._render_prompt_template(broken), broken)
 
     async def test_gating(self):
         hass, _, coordinator = await self.make(**{const.CONF_ANNOUNCEMENTS_ENABLED: False})
