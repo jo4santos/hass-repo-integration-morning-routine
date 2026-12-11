@@ -32,6 +32,7 @@ from .const import (
     CONF_REWARD_TYPE,
     CONF_OPENAI_ENABLED,
     CONF_OPENAI_CONFIG_ENTRY,
+    CONF_BREAKFAST_STT_ENTITY,
     CONF_OPENAI_PROMPT,
     CONF_YOUTUBE_PLAYLIST_ID,
     CONF_ANNOUNCEMENTS_ENABLED,
@@ -192,6 +193,7 @@ SERVICE_TRANSCRIBE_BREAKFAST_SCHEMA = vol.Schema(
     {
         vol.Optional("child"): cv.string,
         vol.Optional("all", default=False): cv.boolean,
+        vol.Optional("overwrite", default=False): cv.boolean,
     }
 )
 
@@ -331,7 +333,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             )
         if call.data.get("all"):
             # Many files: runs in the background, progress in the log and a notification at the end
-            hass.async_create_task(coordinator.transcribe_missing_breakfasts(child))
+            hass.async_create_task(
+                coordinator.transcribe_missing_breakfasts(child, overwrite=call.data.get("overwrite", False))
+            )
             return
         await coordinator.transcribe_breakfast(child)
 
@@ -2365,7 +2369,7 @@ class MorningRoutineCoordinator(DataUpdateCoordinator):
         try:
             # Check if OpenAI is configured
             openai_config_entry_id = self._get_config_value(CONF_OPENAI_CONFIG_ENTRY)
-            if not openai_config_entry_id:
+            if self._get_config_value(CONF_BREAKFAST_STT_ENTITY) or not openai_config_entry_id:
                 # No OpenAI: use Home Assistant's own speech-to-text (the preferred Assist pipeline's engine)
                 await self._transcribe_audio_with_ha_stt(audio_path)
                 return
@@ -2434,17 +2438,25 @@ class MorningRoutineCoordinator(DataUpdateCoordinator):
         try:
             pipeline = async_get_pipeline(self.hass)
         except Exception as ex:  # noqa: BLE001 - no pipeline configured
-            _LOGGER.warning(f"No Assist pipeline, skipping audio transcription: {ex}")
-            return
-        engine_id = pipeline.stt_engine
+            pipeline = None
+            _LOGGER.debug(f"No Assist pipeline: {ex}")
+        # The engine chosen in the options wins; otherwise the preferred Assist pipeline's
+        engine_id = self._get_config_value(CONF_BREAKFAST_STT_ENTITY) or (pipeline.stt_engine if pipeline else None)
         if not engine_id:
-            _LOGGER.warning("The preferred Assist pipeline has no speech-to-text engine, skipping audio transcription")
+            _LOGGER.warning("No speech-to-text engine configured, skipping audio transcription")
             return
         engine = stt.async_get_speech_to_text_engine(self.hass, engine_id)
         if engine is None:
             _LOGGER.warning(f"Speech-to-text engine {engine_id} not available, skipping audio transcription")
             return
-        language = pipeline.stt_language or pipeline.language or "pt-PT"
+        language = (pipeline.stt_language or pipeline.language if pipeline else None) or "pt-PT"
+        supported = list(getattr(engine, "supported_languages", None) or [])
+        if supported and language not in supported:
+            base = language.split("-")[0].lower()
+            language = next(
+                (lang for lang in supported if lang.lower() in ("pt-pt", "pt_pt")),
+                next((lang for lang in supported if lang.split("-")[0].lower() == base), language),
+            )
 
         _LOGGER.info(f"🎤 Transcribing audio with {engine_id} ({language}): {audio_path}")
 
@@ -2479,13 +2491,16 @@ class MorningRoutineCoordinator(DataUpdateCoordinator):
 
         result = await engine.async_process_audio_stream(metadata, audio_stream())
         text = (result.text or "").strip() if result.result == stt.SpeechResultState.SUCCESS else ""
+        txt_path = os.path.splitext(audio_path)[0] + ".txt"
         if not text:
             _LOGGER.warning(f"Empty transcription received from {engine_id}")
+            # Nothing understandable: drop a previous (wrong) transcription of this recording
+            if await self.hass.async_add_executor_job(os.path.exists, txt_path):
+                await self.hass.async_add_executor_job(os.remove, txt_path)
             return
 
         import aiofiles
 
-        txt_path = os.path.splitext(audio_path)[0] + ".txt"
         async with aiofiles.open(txt_path, "w", encoding="utf-8") as txt_file:
             await txt_file.write(text)
         _LOGGER.info(f"✅ Transcription saved: {text}")
@@ -2499,8 +2514,8 @@ class MorningRoutineCoordinator(DataUpdateCoordinator):
             else:
                 _LOGGER.info(f"No breakfast recording to transcribe for {name}")
 
-    async def transcribe_missing_breakfasts(self, child: str | None = None) -> None:
-        """Transcribe every stored breakfast recording that has no transcription yet."""
+    async def transcribe_missing_breakfasts(self, child: str | None = None, overwrite: bool = False) -> None:
+        """Transcribe every stored breakfast recording that has no transcription yet (or all, with overwrite)."""
         if getattr(self, "_transcribe_backfill_running", False):
             _LOGGER.warning("Breakfast transcription backfill already running")
             return
@@ -2517,7 +2532,7 @@ class MorningRoutineCoordinator(DataUpdateCoordinator):
                     if n.endswith(".webm")
                     and "_breakfast_" in n
                     and (not child or n.startswith(f"{child}_"))
-                    and n[:-5] + ".txt" not in have
+                    and (overwrite or n[:-5] + ".txt" not in have)
                 ]
 
             pending = await self.hass.async_add_executor_job(_pending)

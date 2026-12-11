@@ -116,6 +116,7 @@
           "youtube_playlist_id": "ID da Playlist do YouTube",
           "openai_enabled": "Ativar recompensas geradas por IA",
           "openai_config_entry": "Configuração do OpenAI a usar",
+          "breakfast_stt_entity": "Voz para texto do pequeno-almoço",
           "openai_prompt": "Template de prompt personalizado"
         },
         "data_description": {
@@ -131,6 +132,7 @@
           "reward_image_confirm_text": "Enviado ao serviço, sem a fotografia, quando este responde só com texto a pedir aprovação em vez de devolver a imagem.",
           "reward_image_confirm_attempts": "Entre 0 e 3. Cada confirmação espera o mesmo tempo máximo do pedido inicial. Com 0 não é enviada nenhuma confirmação.",
           "youtube_playlist_id": "Só para o tipo «Vídeo do YouTube».",
+          "breakfast_stt_entity": "Entidade de voz para texto que transcreve o que as crianças dizem ao pequeno-almoço. Vazio: OpenAI, se configurado; senão o motor do assistente preferido.",
           "openai_enabled": "Só para o tipo «Imagem gerada por IA» (OpenAI, sem fotografia)."
         }
       },

@@ -217,6 +217,13 @@ transcribe_breakfast:
       default: false
       selector:
         boolean:
+    overwrite:
+      name: Overwrite
+      description: With "All recordings", transcribe again the recordings that already have a transcription.
+      required: false
+      default: false
+      selector:
+        boolean:
 
 get_history:
   name: Get History

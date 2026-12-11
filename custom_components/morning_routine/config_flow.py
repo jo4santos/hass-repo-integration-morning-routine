@@ -21,6 +21,7 @@ from .const import (
     CONF_REWARD_TYPE,
     CONF_OPENAI_ENABLED,
     CONF_OPENAI_CONFIG_ENTRY,
+    CONF_BREAKFAST_STT_ENTITY,
     CONF_OPENAI_PROMPT,
     CONF_YOUTUBE_PLAYLIST_ID,
     CONF_ANNOUNCEMENTS_ENABLED,
@@ -491,6 +492,8 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
                 for child in CHILDREN:
                     key = conf_reward_image_notes_key(child)
                     values[key] = str(user_input.get(key) or "").strip()
+                # An emptied field goes back to the automatic choice
+                values[CONF_BREAKFAST_STT_ENTITY] = user_input.get(CONF_BREAKFAST_STT_ENTITY) or None
                 # Only shown (and therefore only changed) when OpenAI integrations exist
                 if openai_options:
                     values[CONF_OPENAI_CONFIG_ENTRY] = user_input.get(CONF_OPENAI_CONFIG_ENTRY)
@@ -618,6 +621,10 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
             ] = selector.SelectSelector(
                 selector.SelectSelectorConfig(options=openai_options)
             )
+
+        schema_dict[
+            _optional(CONF_BREAKFAST_STT_ENTITY, current(CONF_BREAKFAST_STT_ENTITY))
+        ] = selector.EntitySelector(selector.EntitySelectorConfig(domain="stt"))
 
         schema_dict[vol.Optional(
             CONF_OPENAI_PROMPT,

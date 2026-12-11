@@ -194,12 +194,12 @@ class ImageHandler:
                 f for f in files
                 if f.startswith(f"{child}_")
                 and not f.startswith(f"{child}_reward_")
-                and not is_reward_file(f)  # image generated from the photo (v2.13.0)
             ]
 
             # Group by date
             history = {}
-            for filename in child_files:
+            # Sorted: with several files on one day the latest one wins
+            for filename in sorted(child_files):
                 try:
                     # Extract timestamp from filename
                     # Format: child_YYYYMMDD_HHMMSS.ext or child_breakfast_YYYYMMDD_HHMMSS.ext
@@ -211,13 +211,17 @@ class ImageHandler:
                         history[date_str] = {
                             "date": date_str,
                             "photo": None,
+                            "reward": None,
                             "audio": None,
                             "transcription": None
                         }
 
                     # Determine file type
                     filepath = f"/local/morning_routine_photos/{filename}"
-                    if "breakfast" in filename:
+                    if is_reward_file(filename):
+                        # Image generated from the day's photo (v2.17.0: part of the history)
+                        history[date_str]["reward"] = filepath
+                    elif "breakfast" in filename:
                         if filename.endswith(".txt"):
                             # Transcription file
                             history[date_str]["transcription"] = filepath
@@ -230,6 +234,12 @@ class ImageHandler:
                 except Exception as ex:
                     _LOGGER.warning(f"Failed to parse filename {filename}: {ex}")
                     continue
+
+            # A transcription only counts when it belongs to the recording that is shown
+            for entry in history.values():
+                audio, text = entry["audio"], entry["transcription"]
+                if text and (not audio or os.path.splitext(audio)[0] != os.path.splitext(text)[0]):
+                    entry["transcription"] = None
 
             # Convert to list and sort by date (newest first)
             result = sorted(history.values(), key=lambda x: x["date"], reverse=True)

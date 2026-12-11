@@ -692,7 +692,7 @@ class TestTranslations(unittest.TestCase):
                 self.assertIn(key, steps["announcements"]["data"])
 
     def test_manifest_version(self):
-        self.assertEqual(self._load("manifest.json")["version"], "2.16.1")
+        self.assertEqual(self._load("manifest.json")["version"], "2.17.0")
 
 
 if __name__ == "__main__":

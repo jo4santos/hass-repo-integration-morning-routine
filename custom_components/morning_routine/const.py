@@ -147,6 +147,9 @@ CONF_REWARD_TYPE = "reward_type"
 CONF_OPENAI_ENABLED = "openai_enabled"
 CONF_OPENAI_CONFIG_ENTRY = "openai_config_entry"
 CONF_OPENAI_PROMPT = "openai_prompt"
+# Speech-to-text entity that transcribes the breakfast recordings (empty: OpenAI when configured,
+# otherwise the engine of the preferred Assist pipeline)
+CONF_BREAKFAST_STT_ENTITY = "breakfast_stt_entity"
 CONF_YOUTUBE_PLAYLIST_ID = "youtube_playlist_id"
 CONF_ANNOUNCEMENTS_ENABLED = "announcements_enabled"
 CONF_MEDIA_PLAYER_ENTITY = "media_player_entity"
