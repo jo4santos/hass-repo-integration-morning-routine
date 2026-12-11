@@ -188,6 +188,13 @@ SERVICE_REGENERATE_DAILY_PHRASE_SCHEMA = vol.Schema(
     }
 )
 
+SERVICE_TRANSCRIBE_BREAKFAST_SCHEMA = vol.Schema(
+    {
+        vol.Optional("child"): cv.string,
+        vol.Optional("all", default=False): cv.boolean,
+    }
+)
+
 SERVICE_GET_HISTORY_SCHEMA = vol.Schema(
     {
         vol.Required("child"): cv.string,
@@ -322,6 +329,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             raise ServiceValidationError(
                 f"Criança desconhecida: '{child}'. Valores válidos: {', '.join(CHILDREN)}"
             )
+        if call.data.get("all"):
+            # Many files: runs in the background, progress in the log and a notification at the end
+            hass.async_create_task(coordinator.transcribe_missing_breakfasts(child))
+            return
         await coordinator.transcribe_breakfast(child)
 
     async def handle_get_history(call: ServiceCall) -> dict:
@@ -436,7 +447,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         DOMAIN,
         "transcribe_breakfast",
         handle_transcribe_breakfast,
-        schema=SERVICE_REGENERATE_DAILY_PHRASE_SCHEMA,
+        schema=SERVICE_TRANSCRIBE_BREAKFAST_SCHEMA,
     )
 
     hass.services.async_register(
@@ -2487,6 +2498,46 @@ class MorningRoutineCoordinator(DataUpdateCoordinator):
                 await self._transcribe_audio(audio_path)
             else:
                 _LOGGER.info(f"No breakfast recording to transcribe for {name}")
+
+    async def transcribe_missing_breakfasts(self, child: str | None = None) -> None:
+        """Transcribe every stored breakfast recording that has no transcription yet."""
+        if getattr(self, "_transcribe_backfill_running", False):
+            _LOGGER.warning("Breakfast transcription backfill already running")
+            return
+        self._transcribe_backfill_running = True
+        try:
+            folder = self.hass.config.path("www/morning_routine_photos")
+
+            def _pending() -> list[str]:
+                names = sorted(os.listdir(folder)) if os.path.isdir(folder) else []
+                have = set(names)
+                return [
+                    os.path.join(folder, n)
+                    for n in names
+                    if n.endswith(".webm")
+                    and "_breakfast_" in n
+                    and (not child or n.startswith(f"{child}_"))
+                    and n[:-5] + ".txt" not in have
+                ]
+
+            pending = await self.hass.async_add_executor_job(_pending)
+            _LOGGER.warning(f"Breakfast transcription backfill: {len(pending)} recording(s) to transcribe")
+            done = 0
+            for audio_path in pending:
+                await self._transcribe_audio(audio_path)
+                txt_path = os.path.splitext(audio_path)[0] + ".txt"
+                if await self.hass.async_add_executor_job(os.path.exists, txt_path):
+                    done += 1
+                await asyncio.sleep(1)
+            _LOGGER.warning(f"Breakfast transcription backfill finished: {done} of {len(pending)} transcribed")
+            persistent_notification.async_create(
+                self.hass,
+                f"Transcrição dos pequenos-almoços antigos terminada: {done} de {len(pending)} gravações transcritas.",
+                title="Rotina da manhã",
+                notification_id="morning_routine_transcribe_backfill",
+            )
+        finally:
+            self._transcribe_backfill_running = False
 
     async def add_nfc_mapping(self, child: str, activity: str, timeout: int = 30) -> None:
         """Start listening for next NFC tag scan to map to child/activity."""

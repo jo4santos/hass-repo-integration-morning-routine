@@ -210,6 +210,13 @@ transcribe_breakfast:
           options:
             - "duarte"
             - "leonor"
+    all:
+      name: All recordings
+      description: Transcribe every stored breakfast recording that has no transcription yet (runs in the background; a notification tells when it is finished).
+      required: false
+      default: false
+      selector:
+        boolean:
 
 get_history:
   name: Get History
