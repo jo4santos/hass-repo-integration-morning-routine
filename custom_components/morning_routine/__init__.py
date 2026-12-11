@@ -315,6 +315,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         _LOGGER.info(f"Regenerating daily phrase for {child or 'all children'}")
         await coordinator.regenerate_daily_phrases(child)
 
+    async def handle_transcribe_breakfast(call: ServiceCall) -> None:
+        """Handle transcribe_breakfast service call."""
+        child = call.data.get("child")
+        if child and child not in CHILDREN:
+            raise ServiceValidationError(
+                f"Criança desconhecida: '{child}'. Valores válidos: {', '.join(CHILDREN)}"
+            )
+        await coordinator.transcribe_breakfast(child)
+
     async def handle_get_history(call: ServiceCall) -> dict:
         """Handle get_history service call."""
         child = call.data["child"]
@@ -420,6 +429,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         DOMAIN,
         "regenerate_daily_phrase",
         handle_regenerate_daily_phrase,
+        schema=SERVICE_REGENERATE_DAILY_PHRASE_SCHEMA,
+    )
+
+    hass.services.async_register(
+        DOMAIN,
+        "transcribe_breakfast",
+        handle_transcribe_breakfast,
         schema=SERVICE_REGENERATE_DAILY_PHRASE_SCHEMA,
     )
 
@@ -2339,7 +2355,8 @@ class MorningRoutineCoordinator(DataUpdateCoordinator):
             # Check if OpenAI is configured
             openai_config_entry_id = self._get_config_value(CONF_OPENAI_CONFIG_ENTRY)
             if not openai_config_entry_id:
-                _LOGGER.warning("No OpenAI configuration, skipping audio transcription")
+                # No OpenAI: use Home Assistant's own speech-to-text (the preferred Assist pipeline's engine)
+                await self._transcribe_audio_with_ha_stt(audio_path)
                 return
 
             _LOGGER.info(f"🎤 Transcribing audio: {audio_path}")
@@ -2391,6 +2408,85 @@ class MorningRoutineCoordinator(DataUpdateCoordinator):
 
         except Exception as ex:
             _LOGGER.error(f"Failed to transcribe audio: {ex}")
+
+    async def _transcribe_audio_with_ha_stt(self, audio_path: str) -> None:
+        """Transcribe an audio file with Home Assistant's speech-to-text.
+
+        Uses the speech-to-text engine and language of the preferred Assist
+        pipeline. The recording (webm/opus from the browser) is converted with
+        ffmpeg to 16 kHz mono PCM, the format every engine accepts.
+        """
+        from homeassistant.components import stt
+        from homeassistant.components.assist_pipeline import async_get_pipeline
+        from homeassistant.components.ffmpeg import get_ffmpeg_manager
+
+        try:
+            pipeline = async_get_pipeline(self.hass)
+        except Exception as ex:  # noqa: BLE001 - no pipeline configured
+            _LOGGER.warning(f"No Assist pipeline, skipping audio transcription: {ex}")
+            return
+        engine_id = pipeline.stt_engine
+        if not engine_id:
+            _LOGGER.warning("The preferred Assist pipeline has no speech-to-text engine, skipping audio transcription")
+            return
+        engine = stt.async_get_speech_to_text_engine(self.hass, engine_id)
+        if engine is None:
+            _LOGGER.warning(f"Speech-to-text engine {engine_id} not available, skipping audio transcription")
+            return
+        language = pipeline.stt_language or pipeline.language or "pt-PT"
+
+        _LOGGER.info(f"🎤 Transcribing audio with {engine_id} ({language}): {audio_path}")
+
+        process = await asyncio.create_subprocess_exec(
+            get_ffmpeg_manager(self.hass).binary,
+            "-hide_banner", "-loglevel", "error",
+            "-i", audio_path,
+            "-ac", "1", "-ar", "16000", "-f", "s16le", "-",
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        pcm, stderr = await process.communicate()
+        if process.returncode != 0 or not pcm:
+            _LOGGER.error(
+                f"Could not convert audio for transcription: {stderr.decode(errors='replace').strip()[:300]}"
+            )
+            return
+
+        metadata = stt.SpeechMetadata(
+            language=language,
+            format=stt.AudioFormats.WAV,
+            codec=stt.AudioCodecs.PCM,
+            bit_rate=stt.AudioBitRates.BITRATE_16,
+            sample_rate=stt.AudioSampleRates.SAMPLERATE_16000,
+            channel=stt.AudioChannels.CHANNEL_MONO,
+        )
+
+        async def audio_stream():
+            chunk = 4096
+            for start in range(0, len(pcm), chunk):
+                yield pcm[start:start + chunk]
+
+        result = await engine.async_process_audio_stream(metadata, audio_stream())
+        text = (result.text or "").strip() if result.result == stt.SpeechResultState.SUCCESS else ""
+        if not text:
+            _LOGGER.warning(f"Empty transcription received from {engine_id}")
+            return
+
+        import aiofiles
+
+        txt_path = os.path.splitext(audio_path)[0] + ".txt"
+        async with aiofiles.open(txt_path, "w", encoding="utf-8") as txt_file:
+            await txt_file.write(text)
+        _LOGGER.info(f"✅ Transcription saved: {text}")
+
+    async def transcribe_breakfast(self, child: str | None = None) -> None:
+        """Transcribe again today's breakfast recording (one child, or all)."""
+        for name in ([child] if child else list(CHILDREN)):
+            audio_path = (self.data.get(name) or {}).get("audio_recording")
+            if audio_path and await self.hass.async_add_executor_job(os.path.exists, audio_path):
+                await self._transcribe_audio(audio_path)
+            else:
+                _LOGGER.info(f"No breakfast recording to transcribe for {name}")
 
     async def add_nfc_mapping(self, child: str, activity: str, timeout: int = 30) -> None:
         """Start listening for next NFC tag scan to map to child/activity."""

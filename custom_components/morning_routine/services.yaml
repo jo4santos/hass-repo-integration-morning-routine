@@ -196,6 +196,21 @@ regenerate_daily_phrase:
             - "duarte"
             - "leonor"
 
+transcribe_breakfast:
+  name: Transcribe Breakfast Recording
+  description: Transcribe again today's breakfast recording (one child, or all when no child is given), with OpenAI when configured, otherwise with the speech-to-text engine of the preferred Assist pipeline.
+  fields:
+    child:
+      name: Child
+      description: Child name (duarte or leonor); empty = all
+      required: false
+      example: "duarte"
+      selector:
+        select:
+          options:
+            - "duarte"
+            - "leonor"
+
 get_history:
   name: Get History
   description: Get list of historical photos and audios for a child

@@ -6,8 +6,9 @@
   "documentation": "https://github.com/jo4santos/hass-repo-integration-morning-routine",
   "integration_type": "hub",
   "iot_class": "local_push",
-  "version": "2.15.0",
+  "version": "2.16.0",
   "dependencies": [],
+  "after_dependencies": ["assist_pipeline", "ffmpeg", "stt"],
   "requirements": [
     "google-auth>=2.40.0",
     "google-auth-oauthlib>=1.1.0",
